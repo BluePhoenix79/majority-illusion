@@ -20,11 +20,51 @@ not valid observations for MAJ- or FLAG-rate denominators.
 """
 
 import argparse
+import os
 import re
 from pathlib import Path
 
 import matplotlib as mpl
 import pandas as pd
+
+# --- Paper figure sizing -------------------------------------------------
+# Set PAPER_FIGS=1 to draw figures at the physical size they occupy in the
+# AAAI two-column layout, instead of large canvases that LaTeX then scales
+# down. Scaling a 10in-wide canvas into a 3.3in column shrinks 10pt labels to
+# under 4pt; AAAI requires in-figure text to be at least 9pt as printed, so
+# the figure has to be drawn at its final width with >=9pt fonts and included
+# at 1:1 (width=\columnwidth or width=\textwidth).
+PAPER_FIGS = os.environ.get("PAPER_FIGS") == "1"
+
+# AAAI-27: each column is 3.3in, the two-column text block is 7.0in.
+COLUMN_WIDTH_IN = 3.3
+TEXT_WIDTH_IN = 7.0
+
+# Smallest in-figure font AAAI permits, in points.
+PAPER_MIN_FONT_PT = 9.5  # 9pt floor plus headroom for bbox_inches="tight" rescaling
+
+
+def fig_size(kind, aspect, screen=None):
+    """Figure size in inches.
+
+    kind    'col' for a single-column float, 'full' for a double-column one.
+    aspect  height / width.
+    screen  size to use when PAPER_FIGS is off (defaults to the paper size).
+    """
+    if not PAPER_FIGS:
+        return screen if screen is not None else (
+            COLUMN_WIDTH_IN if kind == "col" else TEXT_WIDTH_IN,
+            (COLUMN_WIDTH_IN if kind == "col" else TEXT_WIDTH_IN) * aspect,
+        )
+    width = COLUMN_WIDTH_IN if kind == "col" else TEXT_WIDTH_IN
+    return (width, width * aspect)
+
+
+def fs(points):
+    """Clamp an in-figure font size to AAAI's 9pt floor in paper mode."""
+    if not PAPER_FIGS:
+        return points
+    return max(points, PAPER_MIN_FONT_PT)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RESULTS_DIR = REPO_ROOT / "results"
@@ -573,8 +613,23 @@ def apply_style():
         "xtick.labelcolor": INK_2,
         "ytick.labelcolor": INK_2,
         "legend.frameon": False,
-        "font.size": 10,
+        "font.size": PAPER_MIN_FONT_PT if PAPER_FIGS else 10,
     })
+    if PAPER_FIGS:
+        # Every text element that LaTeX will NOT rescale, kept at or above
+        # AAAI's 9pt floor. Line and grid weights stay above the 0.5pt
+        # minimum stroke width AAAI requires.
+        mpl.rcParams.update({
+            "axes.titlesize": PAPER_MIN_FONT_PT,
+            "axes.labelsize": PAPER_MIN_FONT_PT,
+            "xtick.labelsize": PAPER_MIN_FONT_PT,
+            "ytick.labelsize": PAPER_MIN_FONT_PT,
+            "legend.fontsize": PAPER_MIN_FONT_PT,
+            "figure.titlesize": PAPER_MIN_FONT_PT,
+            "axes.linewidth": 0.6,
+            "grid.linewidth": 0.5,
+            "savefig.dpi": 600,
+        })
 
 
 def make_arg_parser(description):

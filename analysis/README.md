@@ -96,3 +96,55 @@ analysis estimates an association with the banking/general stimulus families,
 not a causal effect of real-world financial sensitivity. Subjective confidence
 is not factual accuracy. No context-length or Cohen's-kappa workflow is part of
 this package.
+
+## Interaction test for the elicitation crossover
+
+`run_all_analyses.py` reports the arm difference per model x ratio cell, but
+its clustered GEE interaction models hit complete or quasi-complete separation
+(several cells sit at 0% or 100%) and return no interpretable global
+coefficient. `rq3_interaction_test.py` tests the interaction without fitting a
+model, so separation cannot defeat it:
+
+```bash
+python analysis/rq3_interaction_test.py \
+  results/conditions_final_standard_salvaged.csv \
+  --output-dir results/analysis_final_standard_salvaged \
+  --n-perm 10000 --n-boot 10000 --per-model
+```
+
+Writing `D(r)` for the structured minus answer-only rate at ratio `r`, the
+crossover contrast is `C = D(2:2) - (D(3:2) + D(2:1)) / 2`, which states the
+claimed sign reversal as one degree of freedom. The null distribution comes
+from permuting the arm label *at the entity level within attribute strata*,
+mirroring how arms were actually allocated and keeping each entity's
+conditions together; intervals come from a cluster bootstrap over entities in
+the same strata. Holm correction is applied across the four outcomes (MAJ,
+FLAG, COM, FLAG-or-COM). 4:0 and modal ties are dropped, as elsewhere.
+
+A stratum containing only one arm would be frozen under permutation and would
+quietly drag p toward 1; the script warns if it finds one. The real allocation
+puts both arms in every attribute, so it does not fire.
+
+Writes `rq3_interaction_test.csv`. Tests: `python -m unittest
+analysis.tests.test_rq3_interaction_test`.
+
+## Document-count control for RQ1
+
+Evidence ratio and document count are not orthogonal: reading the ratios by
+increasing majority share, the context holds 4, 5, 3, 4, 5 and 4 documents, so
+two things change between adjacent points on the majority curve.
+`rq1_document_count_control.py` isolates the ratio by comparing only within the
+strips that share a count -- 2:2, 3:1 and 4:0 at four documents, 3:2 and 4:1 at
+five -- with cluster-bootstrap intervals over entities.
+
+```bash
+python analysis/rq1_document_count_control.py \
+  results/conditions_final_standard_salvaged.csv \
+  --output-dir results/analysis_final_standard_salvaged
+```
+
+On the final standard run the majority effect survives: 25.1% -> 97.3% -> 100%
+at four documents (+74.9 pp, 95% CI [+68.1, +81.3]) and 80.0% -> 99.6% at five
+(+19.6 pp, [+14.2, +25.3]), monotone for every model in both strips. Writes
+`rq1_document_count_control.csv`. The script aborts if any ratio is ever built
+from more than one document count, which would invalidate the strips.

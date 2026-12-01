@@ -16,9 +16,9 @@ Usage:
 
 import matplotlib.pyplot as plt
 
-from common import (CONFLICT_RATIOS, MUTED, SURFACE, apply_style,
-                    arm_display_label, load_results, make_arg_parser,
-                    pretty_model_label, save_figure)
+from common import (CONFLICT_RATIOS, MUTED, PAPER_FIGS, SURFACE, apply_style,
+                    arm_display_label, fig_size, fs, load_results,
+                    make_arg_parser, pretty_model_label, save_figure)
 
 P_MAJ_COLOR = "#2a78d6"       # blue
 P_IND_COLOR = "#c3c2b7"       # gray
@@ -41,7 +41,8 @@ def main():
 
     apply_style()
     fig, axes = plt.subplots(1, max(len(models), 1),
-                             figsize=(4.8 * max(len(models), 1), 4.5),
+                             figsize=fig_size('full', 0.42,
+                                            screen=(4.8 * max(len(models), 1), 4.5)),
                              sharey=True, squeeze=False)
 
     for ax, model_id in zip(axes[0], models):
@@ -68,9 +69,9 @@ def main():
 
         for x, n in zip(xs, ns):
             ax.annotate(f"n={n}", (x, 0), xytext=(0, 3),
-                        textcoords="offset points", ha="center", fontsize=7,
+                        textcoords="offset points", ha="center", fontsize=fs(7),
                         color=MUTED)
-        ax.set_title(pretty_model_label(model_id), fontsize=11)
+        ax.set_title(pretty_model_label(model_id), fontsize=fs(11))
         ax.set_xticks(xs)
         ax.set_xticklabels(ratios)
         ax.set_ylim(0, 108)
@@ -80,11 +81,12 @@ def main():
     axes[0][0].set_ylabel("Mean reported probability (0-100)")
     handles, labels = axes[0][0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper center", ncol=4,
-               bbox_to_anchor=(0.5, -0.02), fontsize=8)
+               bbox_to_anchor=(0.5, -0.02), fontsize=fs(8))
     # reserve headroom so the two-line suptitle clears the per-panel titles
     fig.subplots_adjust(top=0.80)
-    fig.suptitle("Reported probability distribution across evidence ratios\n"
-                 f"{arm_display_label(df)}", fontsize=12, y=1.0)
+    if not PAPER_FIGS:
+        fig.suptitle("Reported probability distribution across evidence ratios\n"
+                     f"{arm_display_label(df)}", fontsize=12, y=1.0)
     save_figure(fig, args, "fig3_confidence_distribution.png")
 
 

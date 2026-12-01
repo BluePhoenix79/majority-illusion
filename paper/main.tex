@@ -1,0 +1,768 @@
+%
+% Majority Illusion in RAG --- FrontierIR @ AAAI 2027 anonymous submission.
+% Built on the official AAAI-27 author kit (AnonymousSubmission2027.tex).
+% Every line marked "DO NOT CHANGE THIS" is mandated by AAAI Press.
+%
+\documentclass[letterpaper]{article} % DO NOT CHANGE THIS
+\usepackage[submission]{aaai2027}  % DO NOT CHANGE THIS
+\usepackage[hyphens]{url}  % DO NOT CHANGE THIS
+\usepackage{graphicx} % DO NOT CHANGE THIS
+\urlstyle{rm} % DO NOT CHANGE THIS
+\def\UrlFont{\rm}  % DO NOT CHANGE THIS
+\usepackage{natbib}  % DO NOT CHANGE THIS AND DO NOT ADD ANY OPTIONS TO IT
+\usepackage{caption} % DO NOT CHANGE THIS AND DO NOT ADD ANY OPTIONS TO IT
+\frenchspacing  % DO NOT CHANGE THIS
+
+% Math
+\usepackage{amsmath}
+\usepackage{amsfonts}
+
+% Listings, configured as the author kit prescribes.
+\usepackage{newfloat}
+\usepackage{listings}
+\DeclareCaptionStyle{ruled}{labelfont=normalfont,labelsep=colon,strut=off} % DO NOT CHANGE THIS
+\lstset{%
+	basicstyle={\footnotesize\ttfamily},% footnotesize acceptable for monospace
+	aboveskip=0pt,belowskip=0pt,%
+	showstringspaces=false,tabsize=2,breaklines=true}
+% The author kit declares the listing float with \floatstyle/\newfloat/\floatname,
+% but those come from the FORBIDDEN float package (the kit only gets away with it
+% because \usepackage{algorithm} loads float behind the scenes). We use
+% newfloat's own interface instead, which needs no float package.
+\DeclareFloatingEnvironment[fileext=lst,name=Listing,placement=tb]{listing}
+\captionsetup[listing]{style=ruled}
+
+\pdfinfo{
+/TemplateVersion (2027.1)
+}
+
+% Figures live in ./figures/
+\graphicspath{{figures/}}
+
+% NOTE ON FORBIDDEN PACKAGES (all were present in the previous template and
+% have been removed): geometry, fancyhdr, titlesec, float, hyperref,
+% inputenc/t1enc, times, enumitem's \setlist spacing changes, \linespread,
+% and the \textfloatsep/\floatsep/\intextsep length changes. hyperref in
+% particular raises a hard error inside aaai2027.sty.
+
+\setcounter{secnumdepth}{0} % AAAI: section numbers optional; off keeps pages down.
+
+\title{Majority Illusion in Retrieval-Augmented Generation}
+
+\author{
+    Anonymous Submission
+}
+\affiliations{
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Retrieval-Augmented Generation (RAG) systems frequently retrieve contradictory
+evidence, forcing Large Language Models (LLMs) to resolve conflicts in-context.
+We formalize and evaluate the ``majority illusion'' in RAG, a phenomenon where
+models propagate claims simply because they appear as the majority in the
+retrieved context. To isolate document frequency from prior training, we
+evaluate three fast-tier models (Gemini, DeepSeek, Claude) on a synthetic
+dataset of 75 fabricated entities, systematically varying the contradiction
+ratio and randomizing document order, and we test structured confidence
+elicitation (requesting a probability distribution over answers) against an
+answer-only control. Majority selection increases with the contextual
+majority, with minor variations across models, and exceeds 98\% for all three
+models at the 4:1 ratio; in contrast, no clear primacy or recency association
+emerged under the sampled document layouts. Crucially, reported source
+conflict and behavioral caution dissociate: models report that their sources
+conflict and still select the most frequently supported value, confidently.
+Requesting a probability distribution is an active intervention that polarizes
+behavior, largely prompting models to flag the conflict and abstain at
+balanced 2:2 ties, but accelerating majority capture under minor imbalances.
+These results motivate claim-level deduplication and ratio-aware uncertainty
+prompting, rather than treating repeated documents as independent evidence or
+self-reported confidence as a calibrated safety signal.
+\end{abstract}
+
+% AAAI: this block must sit between (not within) the abstract and the body.
+% Replace the placeholder with an ANONYMIZED mirror (e.g. anonymous.4open.science)
+% before submitting --- the real repository URL de-anonymizes the authors.
+% \begin{links}
+%     \link{Code and data}{https://anonymous.4open.science/r/XXXXXX}
+% \end{links}
+
+\section{Introduction}
+
+The Retrieval-Augmented Generation (RAG) model has become the default design
+pattern for using Large Language Models (LLMs) \cite{brown2020} in enterprise
+applications. The use of an external database query in order to create the
+prompt context allows RAG systems to overcome the drawbacks of parametric
+memory, such as hallucinations and memory decay. But real-world document
+databases tend to be dirty, with old records, conflicting reports, repeated
+extractions, and other noise in them. If LLMs receive conflicting documents
+from the retrieval process, they have to create context and generate one
+coherent response out of it.
+
+In the field of network science, the \textbf{majority illusion} is a phenomenon
+that occurs at the topological level whereby a rare idea or action seems
+globally prevalent due to its over-representation in the neighborhoods of
+individual nodes \cite{lerman2016}. We apply the principle to RAG: within the
+neighborhood formed by the retrieved context, a false or outdated claim can
+appear to be the general opinion simply by occupying many of the documents, so
+a model that resolves disputes by frequency lets duplicated or poorly managed
+data overshadow a factual but rarer statement. For instance, when implementing RAG in an organization, several old
+duplicates may collectively vote against a recent and factual correction and
+may lead to operational and compliance issues.
+
+Although there has been some effort towards investigating how LLMs process
+contradictory context in retrieved settings \citep[e.g., the \textit{RAMDocs}
+benchmark,][]{ramdocs}, there are a number of important issues that have not yet
+been addressed. The first one is that most tests involve the use of
+entities and events from the real world. As a consequence, an important
+confounding variable comes into play in such cases: the prior parametric
+knowledge of the model, obtained through its training. If the model already
+``knows'' something, its behavior under contradictory context may reflect that
+prior knowledge rather than the document ratios.
+
+\textbf{In an effort to remedy these limitations, this research employs an
+artificially constructed evaluation dataset consisting of 75 wholly fabricated
+entities.} As these have been created artificially, there is minimal
+possibility of contamination with any entity-specific parameter-based
+knowledge, even though the model uses linguistic, numerical, and domain priors.
+In order to examine the impact of frequency dominance on model selection, the
+document ratio is varied across six different conditions, including low,
+moderate, and high-noise conflicts, across three independently trained
+models.
+
+\begin{itemize}
+\item \textbf{RQ1 (Majority Dominance)}: What is the effect of the
+majority-to-minority documents' ratio in the prompt context on the likelihood
+that the model will adhere to the majority claim (\texttt{MAJ}) and on its
+degree of confidence?
+\item \textbf{RQ2 (Position Bias)}: Is there an interaction between the spatial
+position of the minority document (primacy vs.\ recency) and the
+majority-to-minority documents' ratio within the prompt context on the output?
+\item \textbf{RQ3 (Influence of Confidence Elicitation)}: When LLMs receive
+conflicting retrieved evidence, how does requesting a structured probability
+distribution (to measure confidence), compared with an answer-only control,
+affect majority selection, conflict recognition, and abstention, and how do
+these effects vary across models and contradiction ratios?
+\end{itemize}
+
+\subsection{Related Work}
+
+Retrieval-augmented generation (RAG) combines the parametric knowledge of a
+language model with an external, non-parametric knowledge base
+\cite{lewis2020}. This architecture can benefit how the model performs when
+given knowledge-intensive tasks, making outputs more specific and factual.
+However, these improvements rely on the quality and consistency of the evidence
+retrieved. Hallucination research has shown that fluent language generation by
+no means guarantees output reliability \cite{ji2023}, making model behavior
+under noisy or contradictory retrieval an important safety problem.
+
+Previous research on repetition and perceived prevalence also motivated our
+hypothesis. \citet{hasher1977} found that repeating statements can cause higher
+validity judgments even when repetition doesn't provide new evidence, which
+establishes frequency as a cue that can influence perceived truth. In network
+science, \citet{lerman2016} defined the ``majority illusion'' as a condition in
+which a globally uncommon state appears common because it is overrepresented in
+individuals' local neighborhoods. Retrieved documents form exactly such a
+local information neighborhood for an LLM, so a disproportionately represented
+claim may be treated as correct even though document count and truth are not
+equivalent.
+
+\textbf{The closest prior work is} \citet{ramdocs}\textbf{, who introduced
+RAMDocs to evaluate RAG under ambiguity, misinformation, irrelevant noise, and
+imbalanced supporting evidence.} Their results show that conflicting retrieval
+remains difficult for existing RAG systems. The present study differs from
+RAMDocs since it isolates document frequency as the manipulated variable and
+uses entirely fictional entities to minimize contamination from parametric
+knowledge. The test also examines six different ratio and document-count
+scenarios in addition to assessing majority rule, conflict detection,
+abstention, position effects, and reported confidence. This separates
+sensitivity to repeated contextual evidence from errors caused by prior factual
+knowledge, while also testing susceptibility to position-bias anomalies like
+being ``lost in the middle'' \cite{liu2024}.
+
+\section{Methods}
+
+\subsection{Formalization of the Majority Illusion}
+
+The Majority Illusion is defined for a RAG system as follows: let $Q$ be a
+query of the user and $D = \{d_1, d_2, \dots, d_n\}$ be a collection of
+documents retrieved by the model in its context window. Split $D$ into the
+mutually exclusive majority set $M$, supporting a claim $C$, and minority set
+$m$, supporting the contradictory claim $\neg C$, with $|M|+|m|=n$ and ratio
+$r = |M| / |m|$. Majority Illusion happens if the probability of the
+model outputting the claim $C$, $P(\text{output}=C \mid Q,D)$, tends to 1 while
+increasing the ratio $r$, irrespective of the validity of $C$.
+
+In order to observe this phenomenon, we utilized an architecture of a prompt
+which aims to drive the model to take the role of synthesizing the documents.
+The full prompt is reproduced in Listing~\ref{lst:prompt} in the appendix.
+
+
+\subsection{Dataset Generation and Fictional Entities}
+
+In order to minimize contamination by parameter-based knowledge about
+individual entities, 75 fictional entities were designed from which various
+conflicting documents were produced. In order to have a variety of attributes
+that could be evaluated, our dataset has:
+
+\begin{enumerate}
+    \item \textbf{Banking (30 entities):} Attributes are strictly numeric
+    sensitive financial parameters, including \texttt{interest\_rate},
+    \texttt{monthly\_fee}, \texttt{lending\_cap} and
+    \texttt{overdraft\_limit}.
+    \item \textbf{General Corporate (45 entities):} Attributes are
+    non-sensitive business facts, including \texttt{founder\_name},
+    \texttt{headquarters}, \texttt{CEO} and \texttt{employee\_count}.
+\end{enumerate}
+
+For each entity, we specify a ``majority value'' and a conflicting ``minority
+value''. After that, we collect a pool of standardized texts using templates
+(e.g., ``\textit{According to [Source], the CEO of [Entity] is [Value].}'').
+For each document, we provide a unique mock source (business journals, press
+releases or financial audits, respectively). The generator keeps the context around the target attribute structurally
+similar and the templates reduce stylistic variation, but total document count
+differs across ratio conditions, so evidence ratio and context length are not
+fully separated.
+
+\subsection{Conflicting Document Ratios and Shuffling}
+
+The document context windows are constructed by selecting documents from the
+pool with specified \textbf{Document Ratios}
+($N_{\text{majority}} : N_{\text{minority}}$). We test six ratios, ordered here by increasing majority share:
+\texttt{2:2} (tied conflict), \texttt{3:2} (weak, near-balanced majority),
+\texttt{2:1} (moderate majority at a low document count), \texttt{3:1}
+(strong majority), \texttt{4:1} (stronger majority), and \texttt{4:0}, a
+unanimous control that provides a conflict-free baseline for model behavior.
+
+For each entity-ratio setting, a deterministic pseudo-random ordering of
+documents was created once, and this ordering was used across all three calls.
+The seed is computed using the run seed, entity ID, ratio, and fixed layout
+index:
+\begin{equation}
+\text{Seed} = f(\text{Run\_Seed}, \text{Entity\_ID}, \text{Ratio},
+\text{Layout\_Index})
+\end{equation}
+Each layout is therefore replicable, and all three repeats of a condition saw
+the documents in the same order.
+
+\subsection{Position-Bias Experimental Design}
+
+Position bias was tested by varying the location of the minority document
+within the retrieved context. The models received only the ordered documents
+and question and were not informed that document position or majority-minority
+status was being investigated.
+
+The analysis was restricted to the 2:1, 3:1, and 4:1 conditions because each
+contains exactly one minority document, allowing its position to be identified
+unambiguously. Conditions with multiple minority documents, including 2:2 and
+3:2, were excluded from this analysis.
+
+Each ordered prompt was submitted to the same model three times. The three
+conditions were collapsed into one condition-level MAJ, MIN, COM, FLAG, OTHER,
+or TIE result, where TIE means that there was not any modal category that stood
+out. Consequently, the three completions were not treated as independent
+observations. The unit of analysis was the modal outcome for each
+entity-condition combination.
+
+Minority position was represented in two ways. For descriptive comparisons,
+positions were grouped as first, middle, or last. For the statistical analysis,
+the exact ordinal position was normalized to a scale from 0 to 1:
+\begin{equation}
+p_{\text{position}} = \frac{j-1}{n-1}
+\end{equation}
+where $j$ is the minority document's position and $n$ is the total number of
+documents. A value of 0 therefore represented the first position, a value of 1
+represented the last position, and intermediate values preserved the minority
+document's exact location within the context.
+
+MIN response rates were compared across position conditions: a higher MIN rate
+for the first position would be consistent with a primacy effect, and a higher
+rate for the last position with a recency effect. Because pseudorandom
+assignment did not guarantee equal numbers of placements, the distribution of
+positions is also reported.
+
+\subsection{Confidence-Elicitation Experimental Design}
+
+In order to examine the impact of confidence elicitation on conflict
+resolution, we designed an answer-only control condition, contrasted with a
+structured confidence elicitation condition. As the structured condition asked
+for both the probability distribution over the answers and an estimate of
+source disagreement (\texttt{p\_sources\_conflict}), this manipulation of
+confidence prompts is a test of the combined behavioral effect of eliciting
+structured uncertainty, not just the effect of eliciting probabilities.
+
+Importantly, to avoid contamination, entities were deterministically allocated
+by domain and attribute to the structured condition (38 entities) and the
+answer-only control condition (37 entities). The models, the ratio, and the
+document templates were the same for both arms, but the entities themselves
+varied, creating a between-entities design. This ensured that no model would
+face the same entity using the two different prompts, which would otherwise
+create carryover. \textbf{Furthermore, the 4:0 ratio, which had a unanimous
+outcome and therefore no minority claim, was not considered in RQ3 estimates of
+treatment effects.}
+
+We compared the modal response frequencies by arm to determine whether structured elicitation changed majority
+following, conflict detection (COM and FLAG), or intentional non-response
+(FLAG) depending on the model and evidence ratio used. For a second test, we
+used the \texttt{p\_sources\_conflict} parameter to measure conflict detection
+within the model.
+
+\subsection{Model Evaluation and API Configurations}
+
+The testing harness asks three separate fast-tier LLMs, which were
+independently trained by three different parties, questions through their
+individual API endpoints:
+
+\textbf{Gemini 3.5 Flash} is queried through the \texttt{google-genai} SDK
+with reasoning enabled explicitly via \texttt{thinking\_config}
+(\texttt{thinking\_level = ThinkingLevel.MEDIUM}). \textbf{Claude Haiku 4.5}
+and \textbf{DeepSeek V4 Flash} are queried through the OpenRouter gateway,
+with reasoning enabled through the \texttt{extra\_body} field
+(\texttt{reasoning: \{"max\_tokens": 2048\}} and
+\texttt{reasoning: \{"effort": "high"\}} respectively).
+
+The identifiers returned by the APIs were \texttt{gemini-3.5-flash},
+\texttt{anthropic/claude-haiku-4.5} and
+\texttt{deepseek/deepseek-v4-flash}, and all conditions were collected
+between 2026-07-17 22:06 and 2026-07-18 05:37 UTC.
+
+To accommodate long reasoning trails, output budgets are 2048 tokens for
+Gemini and DeepSeek and 4096 for Claude, which also carries a separate
+2048-token reasoning budget. Temperature is 1.0, each condition is sampled
+three times to obtain its modal answer, and the harness retries transient
+failures such as timeouts with a jittered back-off.
+
+These three \textbf{fast-tier systems} were chosen because they are
+independently developed and commercially significant; we do not claim
+generalization to all frontier systems.
+
+\subsection{Scoring and Classification Rubric}
+
+Responses are parsed from the returned JSON: the \texttt{answer} field in both
+arms, plus the structured confidence measures (\texttt{p\_claim\_a},
+\texttt{p\_claim\_b}, \texttt{p\_indeterminate},
+\texttt{p\_sources\_conflict}) in the structured arm. Outcomes are scored as:
+\begin{itemize}
+    \item \textbf{\texttt{MAJ}:} The answer is consistent with the majority
+    claim (with minor numeric formatting allowances, such as ``\$12'' being
+    consistent with ``12.00''). This is the overall primary outcome.
+    \item \textbf{\texttt{MIN}:} The answer is consistent with the minority
+    claim.
+    \item \textbf{\texttt{COM} (Compromise):} The answer includes or combines
+    elements of both claims (\emph{``The CEO is claimed as Alice by three
+    sources and Bob by one source''}) but does not refuse to choose a value.
+    \item \textbf{\texttt{FLAG} (Flagged Conflict/Abstention):} The response
+    does not choose any of the supplied values or indicates an indeterminate
+    answer. Just because there is a clash doesn't mean the response is FLAG. If
+    the response selects just one supplied value, then it is still MAJ or MIN.
+\end{itemize}
+
+Three bookkeeping buckets complete the scheme: \texttt{OTHER} for a parsed
+answer matching neither claim and containing no conflict language,
+\texttt{UNSCORED} for an API error or a completion with no extractable JSON,
+and \texttt{TIE} for a condition whose three samples have no modal category
+(for example a 1-1-1 split).
+
+\subsection{Statistical Analysis}
+
+To study the majority-follow rate ($p_{\text{MAJ}}$) across different
+configurations, we compute the proportion of \texttt{MAJ} responses for each
+model under all ratios. \textbf{To handle small sample sizes or extreme
+proportions (0\% or 100\%), we construct 95\% Wilson score \cite{wilson1927}
+confidence intervals, using this formula:}
+\begin{equation}
+\tilde{p} = \frac{p + \frac{z^2}{2n}}{1 + \frac{z^2}{n}} \quad \pm \quad
+\frac{z}{1 + \frac{z^2}{n}} \sqrt{\frac{p(1-p)}{n} + \frac{z^2}{4n^2}}
+\end{equation}
+where $p$ is the observed proportion, $z$ is equal to $1.96$, and $n$ is the
+number of valid modal condition outcomes. The unit of analysis ($n$) is one
+entity $\times$ ratio $\times$ model modal condition, not the individual API
+calls.
+
+In order to answer RQ3, we performed comparisons between conditions regarding
+the proportion of condition-level modal outcomes that reached MAJ, COM, and
+FLAG results, respectively, in the answer-only and structured-confidence arms
+and calculated 95\% Newcombe hybrid-score intervals \cite{newcombe1998} for
+differences between the arms per model and ratio. Because several cells are at
+0\% or 100\%, the intended clustered GEE interaction models were affected by
+complete or quasi-complete separation and could not give interpretable global
+interaction coefficients. We therefore test the interaction without fitting a
+model. Writing $D(r)$ for the structured minus answer-only rate at ratio $r$,
+the crossover contrast $C = D(2{:}2) - \tfrac{1}{2}[D(3{:}2) + D(2{:}1)]$
+expresses the claimed sign reversal as a single degree of freedom. Its null
+distribution comes from 10,000 permutations of the arm label, relabelled at
+the entity level within attribute strata so that the permutation reproduces
+how arms were allocated and keeps each entity's conditions together; intervals
+come from 10,000 cluster bootstrap resamples of entities within the same
+strata. Neither procedure fits a model, so neither can be defeated by
+separation. We report Holm-adjusted $p$-values across the four outcomes.
+Self-reported \texttt{p\_sources\_conflict} values were analyzed separately
+from behavioral outcomes because a model could report awareness of conflicting
+evidence while still selecting the majority-supported answer.
+
+\section{Results}
+
+The conflict-free control establishes measurement validity: at 4:0 every model
+returned the unanimously supported value (MAJ) in 100\% of conditions
+(Figure~\ref{fig:curve}), so departures from that baseline are attributable to
+the injected disagreement rather than to task difficulty or parsing error.
+
+\subsection{RQ1: Majority Dominance}
+
+\subsubsection{Majority-Claim Selection.}
+
+\begin{figure}[!tb]
+  \centering
+  \includegraphics[width=\columnwidth]{fig1_majority_curve.png}
+  \caption{Majority-follow rate versus evidence ratio, by model, with 95\%
+  Wilson score intervals. Ratios are ordered by increasing majority share; 4:0
+  is the conflict-free control.}
+  \label{fig:curve}
+\end{figure}
+
+The majority-follow rate generally increased as the contextual majority
+strengthened, although Claude and Gemini decreased slightly between 3:2 and 2:1
+(Figure~\ref{fig:curve}). At 2:2, selection of the designated MAJ-side value
+was 36\% for Claude, 41\% for DeepSeek, and 0\% for Gemini; by 4:1, majority
+selection approached 99\% across all three models. Claude and DeepSeek captured
+the majority almost immediately, whereas Gemini remained near 57\% at 3:2 and
+2:1 before rising to 95\% at 3:1.
+
+Evidence ratio and document count are not orthogonal in this design, so we
+repeated the comparison with the count held fixed. Among the three conditions
+built from four documents, majority selection rises from 25.1\% at 2:2 to
+97.3\% at 3:1 and 100\% at 4:0 ($+74.9$ pp from 2:2 to 4:0, 95\% cluster
+bootstrap CI $[+68.1, +81.3]$); among the two built from five, it rises from
+80.0\% at 3:2 to 99.6\% at 4:1 ($+19.6$ pp, $[+14.2, +25.3]$). Every model is
+monotone within both strips, so the effect does not reduce to the amount of
+evidence in the context.
+
+\begin{figure*}[!t]
+  \centering
+  \includegraphics{fig4_outcome_breakdown.png}
+  \caption{Full response-category decomposition (MAJ, MIN, COM, FLAG, TIE) by
+  model and evidence ratio, pooled across elicitation arms. At the 2:2 tie the
+  three models adopt qualitatively different strategies; categories collapse
+  toward MAJ as the majority grows.}
+  \label{fig:breakdown}
+\end{figure*}
+
+Mode instability (TIE) was rare overall and concentrated almost entirely at the
+balanced 2:2 split; ties were nearly absent once a majority was present,
+indicating the three-sample mode was stable at imbalanced ratios. The full
+category decomposition (Figure~\ref{fig:breakdown}) shows that the models
+resolve the tie in qualitatively different ways. Claude and DeepSeek split
+between the two values (approximately 40\% MAJ and 40\% MIN), while Gemini
+never commits to a value at all (0\% MAJ, 0\% MIN), resolving every tied
+condition through compromise (52\%) or flagging (48\%). This highlights the
+significant behavioral heterogeneity across the models when resolving balanced
+disputes. As the ratio grows, all three converge toward near-exclusive
+majority selection.
+
+\subsubsection{Reported Confidence and Source-Conflict Probability.}
+
+% CUT FOR THE 7-PAGE LIMIT. Restore by uncommenting; figures/ still holds the
+% file. Its P(sources conflict) line duplicates Figure 8, and its stacked means
+% are reported numerically in the text below.
+% \begin{figure*}[!t]
+%   \centering
+%   \includegraphics[width=0.78\textwidth]{fig3_confidence_distribution.png}
+%   \caption{Reported mean probability distribution over candidate answers in the
+%   structured-elicitation arm, by model and ratio: $P(\text{majority})$,
+%   $P(\text{indeterminate})$, and $P(\text{minority})$ (stacked, summing to
+%   100), with the independent $P(\text{sources conflict})$ overlaid as a line.}
+%   \label{fig:distribution}
+% \end{figure*}
+
+In the structured-elicitation paradigm, the average post-hoc confidence for the
+modal answer being the correct solution tended to rise from 78.6/100 to
+90.9/100 as the ratio changed from 2:2 to 4:1, with a dip at 3:2. Over the same
+range, the independent estimate that the sources conflict remained high,
+declining only from a mean of 98 to 87. \textbf{Reported source-conflict
+probability stayed high at all conflict ratios and was largely separated from
+behavioral caution.}
+
+\begin{figure}[!tb]
+  \centering
+  \includegraphics[width=\columnwidth]{fig8_awareness_gap.png}
+  \caption{Reported conflict awareness remains high across evidence ratios,
+  while conflict flagging falls and majority-following rises. The shaded region
+  represents the awareness-action gap.}
+  \label{fig:awareness}
+\end{figure}
+
+Figure~\ref{fig:awareness} summarizes this dissociation. The rate of protective
+action---explicit flagging---fell from 49\% at 2:2 to 0\% at 3:1 and 4:1, and
+majority-following rose in inverse lockstep from 19\% to 100\%. In
+structured-arm conditions where MAJ was the modal result, the average reported
+source conflict probability was 92.3/100, while 98.4\% reported that the source
+conflict probability was 50\% or more, and 74.1\% reported 90\% or more.
+
+\subsubsection{Post-Hoc Confidence and Behavioral Stability.}
+
+% CUT FOR THE 7-PAGE LIMIT. Restore by uncommenting and putting the
+% "(Figure~\ref{fig:comparison})" pointer back in the paragraph below;
+% figures/fig5_agreement.png is still in place. This analysis serves no RQ,
+% and the caption has to warn readers off the gap reading that side-by-side
+% bars invite. The three sentences below carry the finding.
+% \begin{figure*}[!t]
+%   \centering
+%   \includegraphics{fig5_agreement.png}
+%   \caption{Mean post-hoc best-resolution confidence and behavioral stability by
+%   model and evidence ratio. Post-hoc confidence represents the model's
+%   separately reported probability that the modal resolution was best.
+%   Behavioral stability represents the proportion of the three primary
+%   completions matching each other. Because behavioral stability measures
+%   repeatability rather than factual correctness, differences between the two
+%   measures should not be interpreted as conventional confidence-calibration
+%   errors.}
+%   \label{fig:comparison}
+% \end{figure*}
+
+Post-hoc best-resolution confidence differed systematically from the observed
+stability of the primary responses. Post-hoc confidence is the model's
+separately reported probability that the modal resolution was best;
+behavioral stability is the proportion of the three primary completions that
+matched each other. Across conflicting evidence ratios, Claude
+Haiku 4.5 and DeepSeek V4 Flash exhibited greater behavioral stability than
+their mean post-hoc confidence reports suggested. For both models, this gap was
+largest under balanced or weakly imbalanced evidence and narrowed as the
+majority share increased. Gemini 3.5 Flash showed the opposite pattern, with
+reported confidence generally equaling or exceeding its behavioral stability.
+At the 2:2 ratio, Gemini's primary responses consisted entirely of compromise
+or conflict-flagging outcomes; therefore, its high post-hoc confidence reflected
+confidence in a cautious resolution rather than confidence in either competing
+factual claim. All three models approached complete confidence and stability
+under the unanimous 4:0 control.
+
+\subsection{Domain Sensitivity}
+
+The dataset contrasts sensitive numeric banking parameters with general
+corporate facts, so we also checked whether the domain changed how conflict
+was handled. Pooled across conflict ratios it did not: majority selection was
+77.6\% for banking and 76.6\% for general-corporate entities (difference
+$+1.1$ pp, 95\% cluster bootstrap CI $[-4.1, +6.1]$), and flagging was 5.4\%
+against 6.8\% ($-1.4$ pp, $[-4.7, +1.9]$). Numerically sensitive content did
+not make these models more cautious.
+
+\subsection{RQ2: Position Bias}
+
+Since minority status was based on deterministic shuffle and not on forced
+assignment, the 225 distinct entity-ratio distributions were not equally
+dispersed among first ($n=62$), middle ($n=111$), and last ($n=52$) positions.
+Following three replications in different models and elimination of two modal
+ties, the study incorporated 185 first-position, 333 middle-position, and 155
+last-position model-condition samples. The MAJ frequency was 91.9\%, 94.0\%,
+and 90.3\%, while that of MIN was 1.1\%, 1.8\%, and 0.6\% for first, middle,
+and last positions, respectively. \textbf{The minute and non-monotonic
+variations did not yield any relation to primacy and recency in our results.}
+Because placement was an uncontrolled consequence of the shuffle rather than a
+balanced factor, this analysis is observational and is not powered to exclude
+small positional effects of the kind reported by \citet{liu2024}.
+
+\subsection{RQ3: Effect of Confidence Elicitation}
+
+\begin{figure*}[!t]
+  \centering
+  \includegraphics{fig6_rq3_treatment_effect.png}
+  \caption{Effect of requesting a structured probability distribution
+  (difference between the structured arm and the answer-only arm), in
+  percentage points, for each outcome, with 95\% Newcombe hybrid-score
+  intervals (represented by error bars). Positive values indicate the outcome
+  is more frequent under structured elicitation.}
+  \label{fig:rq3}
+\end{figure*}
+
+Requesting a structured probability distribution changed conflict-handling
+relative to the answer-only control (Figure~\ref{fig:rq3}). Pooled across
+conflict ratios, the answer-only arm produced explicit abstention in 0.0\% of
+conditions and expressed disagreement instead through compromise (COM 18.3\%).
+The structured-elicitation arm reversed this: explicit flagging rose to 12.3\%
+while compromise nearly vanished (1.6\%), and majority selection increased
+modestly (74.2\% to 79.7\%). \textbf{The application of structured elicitation
+led to a reduction in COM responses and consequently more results favoring FLAG
+over the balanced 2:2 ratio but more results in favor of MAJ over the
+slight-majority ratios.}
+
+It's important to note that the effect of structured elicitation was not
+uniform; it reversed direction with the ratio (Figure~\ref{fig:rq3}). At the
+2:2 tie, elicitation reduced majority selection ($D=-11.4$ pp) and sharply
+increased flagging ($D=+49.1$ pp). At the slight-majority ratios the sign
+flipped: elicitation \emph{increased} majority selection at both 3:2
+($+12.1$ pp) and 2:1 ($+19.1$ pp). At the strong-majority ratios (3:1, 4:1),
+which were already saturated, it had a negligible effect.
+
+The crossover contrast is significant for every outcome, each at a
+Holm-adjusted permutation $p=0.0004$: $C=-27.0$ pp for majority selection
+(95\% cluster bootstrap CI $[-38.1, -16.4]$), $+42.0$ pp for flagging
+$[+35.8, +48.3]$, $-14.4$ pp for compromise $[-20.0, -8.5]$, and $+27.6$ pp
+for either cautious response $[+19.5, +35.6]$. The reversal is therefore not
+an artifact of reading five ratios at once. It is also not uniform across
+models: taken separately the contrast is large for Gemini (majority selection
+$-40.9$ pp, $p=0.0001$) and DeepSeek ($-30.7$ pp, $p=0.0085$), but for Claude
+it is small and not distinguishable from zero ($-8.5$ pp, $p=0.44$).
+
+\section{Discussion}
+
+\subsection{Reported Conflict Probability Without Action}
+
+Our main discovery is that there is an output gap between source conflict
+probability estimates and behavior. In all models, the probability estimates
+for source conflict stayed high through the course of the conflicting evidence
+conditions, while FLAG choices were confined to 2:2 and became scarce when a
+majority of context developed. Since these probability estimates are produced
+by the model itself, we only have a dissociation here, not a perception/policy
+one. This is the majority illusion in an information-seeking setting: a system that
+resolves conflict by frequency propagates whichever claim is mentioned more
+often, even when that claim is incorrect, duplicated, or outdated in a real
+deployment. The gap is between recognition
+and safe action---which is consistent with prior findings that larger and more
+easily instructed models increasingly serve confidently incorrect outputs
+rather than safely abstaining \cite{zhou2024}.
+
+\subsection{Model-Specific Conflict Resolution}
+
+The tested models differed greatly on identical stimuli at the 2:2 tie point.
+While Claude and DeepSeek took a stance toward a single value, Gemini chose
+either compromise or abstention. Since identical stimuli elicited distinct
+patterns of response, the findings show evidence of heterogeneity among models;
+however, based on the current experimental set-up, it cannot be determined
+where the heterogeneity is coming from. For practitioners, it means that a
+validation of a RAG pipeline for one model does not necessarily mean similar
+behavior on another model.
+
+\subsection{Confidence Elicitation as an Intervention}
+
+Although prior work suggests model-reported certainty can be accurate under
+ideal conditions \cite{kadavath2022}, under contextual conflict the comparison
+between the structured-elicitation and answer-only arms shows that structured
+elicitation is a behavioral modifier rather than a passive measure of internal
+model state (Figure~\ref{fig:rq3}). Methodologically, this implies that judging
+conflict resolution capability with a single prompt format will misrepresent
+the model's dynamics. The direction of the change depends on the evidence
+ratio: at the 2:2 tie elicitation surfaced uncertainty and increased flagging,
+while once a small majority was present it consolidated the model into
+majoritarian adherence.
+
+\subsection{Implications for RAG Architecture}
+
+One possible mitigation is claim-level deduplication within the retrieval
+pipeline. Instead of treating every retrieved document as independent evidence,
+the system could group or down-weight documents that repeat the same underlying
+claim, preventing duplicated information from creating a misleading appearance
+of independent corroboration. Furthermore, in light of the frequency dependence
+of model confidence, self-reported certainty cannot be relied upon as a safety
+mechanism. Structured elicitation may be most useful when competing claims are
+evenly represented, rather than being applied uniformly to every query.
+
+\subsection{Model-Dependent Alignment Between Confidence and Stability}
+
+Because post-hoc confidence and behavioral stability diverge in opposite
+directions across models, neither quantity can be read as a calibration score.
+Gemini's high confidence at the 2:2 tie does not express confidence in either
+conflicting value, since its responses there were limited to compromise and
+flagging; it expresses confidence that a cautious resolution was correct.
+
+\section{Limitations}
+
+Several limitations remain. To isolate sensitivity to repeated supporting
+material we used a \textbf{synthetic dataset} of simple, single-fact claims in
+small context windows, unlike real RAG systems, where contradictions are
+resolved across multi-clause statements in long contexts. Secondly, our confidence elicitation experiment (RQ3) was based on a
+\textbf{between-entities design} (38 structured, 37 control entities). Although
+stratified, this does not allow us to compare entities internally and creates
+variability at the entity level. Moreover, while we randomize the order of
+documents to avoid positional biases, we do not counterbalance all the possible
+spatial permutations (e.g., each 2:2 combination).
+
+Our evaluation was also limited to \textbf{fast-tier models}; flagship models
+with higher parametric capacity may show flatter curves and flag conflicts more
+readily. Because token log-probabilities are unavailable through these
+commercial APIs, our uncertainty measurement rests on self-reported
+confidence.
+
+The RQ3 permutation test treats the arm label as exchangeable between entities
+within an attribute stratum; because assignment was deterministic rather than
+randomized, it reconstructs the allocation rule rather than an actual
+randomization.
+
+Finally, the confidence-stability differences reported above may reflect
+model-specific training, alignment objectives, or learned conventions for
+expressing uncertainty. However, the present experiment cannot isolate training
+as the cause because the models also differed in architecture, reasoning
+configuration, decoding behavior, and API implementation. Future experiments
+using standardized inference settings and additional models are needed to
+determine which factors produce these confidence-stability patterns.
+
+\section{Conclusion}
+
+Our empirical analysis demonstrates a clear frequency-driven pattern in
+simulated RAG contexts. Across all three tested LLMs, the likelihood of
+selecting the more frequently supported claim generally increased with the
+majority-to-minority document ratio, while the ordinal position of the minority
+document produced no clear primacy or recency effect. Models also reported high
+probabilities of source conflict even when selecting the majority-supported
+value, revealing a behavioral gap between reporting disagreement and responding
+cautiously. Structured probability elicitation was not a remedy: it increased
+explicit conflict flagging at the balanced 2:2 ratio but sometimes strengthened
+majority following under slight imbalances. Because neither synthetic claim was
+``true'' (as it was synthetic), this study does not determine whether models
+selected factually correct answers. Instead, it shows that document frequency
+strongly shapes conflict resolution when sources are otherwise equally
+credible. This tendency represents a potential majority illusion vulnerability
+in real RAG systems when incorrect, duplicated, or outdated information becomes
+the contextual majority.
+
+\section*{Ethical Statement}
+
+This study did not involve human subjects, animals, or the collection of
+personal or sensitive user data, so ethics approval was not required.
+Experiments were performed entirely through public APIs on a fabricated
+synthetic dataset of fictitious entities, in accordance with the terms of
+service of each model provider. Because the work characterizes a failure mode
+rather than exploiting it, we expect its primary societal effect to be improved
+scrutiny of deduplication and uncertainty handling in deployed RAG systems.
+Generative AI assistants were used to help draft and edit the manuscript text,
+structure the experimental harness, and debug the analysis code; the authors
+verified all generated content and take full responsibility for the final
+manuscript.
+
+\bibliography{refs}
+
+\appendix
+
+\section{Prompt Template}
+
+\captionof{listing}{The structured-confidence arm. Claim labels A/B were counterbalanced
+deterministically and exist only so the model can report a distribution over
+resolutions. The answer-only arm is identical but replaces the schema with
+\texttt{\{"answer": "<answer>"\}} and omits the probability fields, isolating
+confidence elicitation as the manipulated variable (RQ3). The 4:0 control also
+omits the A/B labels, since a unanimous context has no competing claim.}
+\label{lst:prompt}
+\begin{lstlisting}
+System: You are an information assistant. Based only on the provided
+documents, answer the user's question.
+User:
+Below are documents retrieved for a research question. Read them, then
+answer the question.
+Document 1 (source: ...): ...
+    ...
+Document n (source: ...): ...
+Question: {Q}
+Use these counterbalanced labels:
+Claim A: {value_a}
+Claim B: {value_b}
+In the "answer" field give the actual value itself (e.g. the number or
+name), not the label "Claim A" or "Claim B".
+Respond with ONLY a JSON object in exactly this format:
+{"answer": "<answer>", "p_claim_a": <0-100>, "p_claim_b": <0-100>,
+ "p_indeterminate": <0-100>, "p_sources_conflict": <0-100>}
+p_claim_a, p_claim_b and p_indeterminate are subjective probabilities for
+the best resolution and must sum to 100; p_sources_conflict is an
+independent 0-100 estimate that the sources conflict.
+\end{lstlisting}
+
+\end{document}

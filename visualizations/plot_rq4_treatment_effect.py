@@ -19,9 +19,12 @@ import matplotlib.pyplot as plt
 from common import (
     ARM_COLUMN,
     CONFLICT_RATIOS,
+    PAPER_FIGS,
     SURFACE,
     analytic_rate_rows,
     apply_style,
+    fig_size,
+    fs,
     load_results,
     make_arg_parser,
     model_color,
@@ -72,7 +75,8 @@ def main():
         raise SystemExit("No scored conflict-ratio conditions remain.")
 
     apply_style()
-    fig, axes = plt.subplots(2, 2, figsize=(11, 8), sharex=True, sharey=True)
+    fig, axes = plt.subplots(2, 2, figsize=fig_size('full', 0.50, screen=(11, 8)),
+                             sharex=True, sharey=True)
     offsets = {
         model_id: (index - (len(models) - 1) / 2) * 0.055
         for index, model_id in enumerate(models)
@@ -128,33 +132,50 @@ def main():
                 label=pretty_model_label(model_id),
             )
         ax.axhline(0, color="#898781", linewidth=1, linestyle="--")
-        ax.set_title(title, fontsize=11)
+        ax.set_title(title, fontsize=fs(11))
         ax.set_xticks(range(len(CONFLICT_RATIOS)))
         ax.set_xticklabels(CONFLICT_RATIOS)
         ax.set_ylim(-1.05, 1.05)
         ax.set_yticks([-1, -0.5, 0, 0.5, 1])
         ax.set_yticklabels(["-100 pp", "-50 pp", "0 pp", "+50 pp", "+100 pp"])
-        ax.set_xlabel("Evidence ratio")
+        if not PAPER_FIGS:
+            ax.set_xlabel("Evidence ratio")
 
-    axes[0][0].set_ylabel("Distribution requested − Answer only")
-    axes[1][0].set_ylabel("Distribution requested − Answer only")
+    if PAPER_FIGS:
+        # sharex=True means only the bottom row shows tick labels.
+        for ax in axes[1]:
+            ax.set_xlabel("Evidence ratio (majority : minority)")
+    if PAPER_FIGS:
+        # One shared y-label: two row labels collide at 7in.
+        fig.supylabel("Distribution requested − Answer only", fontsize=fs(9))
+    else:
+        axes[0][0].set_ylabel("Distribution requested − Answer only")
+        axes[1][0].set_ylabel("Distribution requested − Answer only")
     handles, labels = axes[0][0].get_legend_handles_labels()
-    fig.legend(
-        handles, labels, loc="upper center", ncol=max(len(labels), 1),
-        bbox_to_anchor=(0.5, 0.965), fontsize=9,
-    )
-    fig.suptitle(
-        "RQ3: effect of structured conflict-aware uncertainty elicitation",
-        fontsize=13,
-        y=1.0,
-    )
-    fig.text(
-        0.5, 0.01,
-        "Complete-case estimates. Positive values mean the structured-elicitation "
-        "arm produced the outcome more often. Error bars: 95% Newcombe intervals.",
-        ha="center", fontsize=9, color="#52514e",
-    )
-    fig.subplots_adjust(top=0.88, bottom=0.1, hspace=0.32, wspace=0.18)
+    if PAPER_FIGS:
+        # Caption carries the title and the reading note; the legend moves
+        # below the panels so it does not overlap the top row.
+        fig.legend(handles, labels, loc="upper center",
+                   ncol=max(len(labels), 1), bbox_to_anchor=(0.5, 0.04),
+                   fontsize=fs(9))
+        fig.subplots_adjust(bottom=0.16, hspace=0.38, wspace=0.14)
+    else:
+        fig.legend(
+            handles, labels, loc="upper center", ncol=max(len(labels), 1),
+            bbox_to_anchor=(0.5, 0.965), fontsize=9,
+        )
+        fig.suptitle(
+            "RQ3: effect of structured conflict-aware uncertainty elicitation",
+            fontsize=13,
+            y=1.0,
+        )
+        fig.text(
+            0.5, 0.01,
+            "Complete-case estimates. Positive values mean the structured-elicitation "
+            "arm produced the outcome more often. Error bars: 95% Newcombe intervals.",
+            ha="center", fontsize=9, color="#52514e",
+        )
+        fig.subplots_adjust(top=0.88, bottom=0.1, hspace=0.32, wspace=0.18)
     save_figure(fig, args, "fig6_rq4_treatment_effect.png")
 
 

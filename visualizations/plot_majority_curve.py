@@ -11,9 +11,9 @@ Usage:
 
 import matplotlib.pyplot as plt
 
-from common import (RATIO_ORDER, analytic_rate_rows, apply_style,
-                    arm_display_label, load_results, make_arg_parser,
-                    model_color, save_figure, wilson_ci)
+from common import (PAPER_FIGS, RATIO_ORDER, analytic_rate_rows, apply_style,
+                    arm_display_label, fig_size, fs, load_results,
+                    make_arg_parser, model_color, save_figure, wilson_ci)
 
 
 def main():
@@ -24,7 +24,7 @@ def main():
     scored = analytic_rate_rows(df)
 
     apply_style()
-    fig, ax = plt.subplots(figsize=(7, 4.5))
+    fig, ax = plt.subplots(figsize=fig_size('col', 0.72, screen=(7, 4.5)))
 
     models = list(scored.groupby("model_id"))
     for mi, (model_id, group) in enumerate(models):
@@ -46,8 +46,9 @@ def main():
             print(f"{model_id} {ratio}: MAJ {k}/{n} = {rate:.0%}" if n
                   else f"{model_id} {ratio}: no data")
         label = group["model_label"].iloc[0]
-        ax.errorbar(x_pos, rates, yerr=[los, his], color=color, linewidth=2,
-                    marker="o", markersize=6, capsize=3, elinewidth=1,
+        lw, ms = (1.4, 4) if PAPER_FIGS else (2, 6)
+        ax.errorbar(x_pos, rates, yerr=[los, his], color=color, linewidth=lw,
+                    marker="o", markersize=ms, capsize=2.5, elinewidth=0.9,
                     label=label)
 
     ax.set_xticks(range(len(RATIO_ORDER)))
@@ -59,10 +60,13 @@ def main():
     ax.set_yticklabels(["0%", "25%", "50%", "75%", "100%"])
     ax.set_xlabel("Evidence ratio (majority : minority documents)")
     ax.set_ylabel("Majority-follow rate")
-    ax.set_title(
-        f"Majority-follow rate by evidence ratio\n{arm_display_label(df)}"
-    )
-    ax.legend(loc="lower right", fontsize=9)
+    if not PAPER_FIGS:
+        # In the paper the caption carries the title, and an in-figure title
+        # would only eat vertical space inside a 3.3in column.
+        ax.set_title(
+            f"Majority-follow rate by evidence ratio\n{arm_display_label(df)}"
+        )
+    ax.legend(loc="lower right", fontsize=fs(9))
 
     save_figure(fig, args, "fig1_majority_curve.png")
 

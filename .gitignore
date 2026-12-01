@@ -22,3 +22,14 @@ credentials*.json
 # Resumable salvage attempts are local scratch evidence; only the separately
 # validated final CSVs and manifest are candidates for version control.
 results/salvage_standard_work/
+Results_and_Discussion.pdf
+
+# LaTeX build artifacts (paper/)
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/main.pdf
+# WSL download marker files
+*:Zone.Identifier
